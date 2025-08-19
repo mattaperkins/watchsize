@@ -130,7 +130,6 @@ Issues and PRs welcome. Please keep changes small and focused; include a concise
 
 ## Licence
 
-Add your preferred licence here (e.g., MIT, Apache-2.0, GPL-3.0). If you’re unsure, MIT is a good default for small utilities.
 
 ---
 
