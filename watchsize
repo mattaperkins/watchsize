@@ -1,0 +1,185 @@
+#!/usr/bin/env python3
+# watchsize - Matt Perkins 19 August 2025 - 
+# A program to monitor the size of a file and display transfer speed as it grows 
+# 
+
+
+#    This program is free software: you can redistribute it and/or modify
+#    it under the terms of the GNU General Public License as published by
+#    the Free Software Foundation, either version 3 of the License, or
+#    (at your option) any later version.
+
+#    This program is distributed in the hope that it will be useful,
+#    but WITHOUT ANY WARRANTY; without even the implied warranty of
+#    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+#    GNU General Public License for more details.
+#
+#    You should have received a copy of the GNU General Public License
+#    along with this program.  If not, see <https://www.gnu.org/licenses/>.
+#
+
+# Version 1.00 
+
+# -*- coding: utf-8 -*-
+import argparse
+import os
+import sys
+import time
+from typing import Optional
+from shutil import get_terminal_size
+
+# --- Spinners ---
+ASCII_SPINNER = ['+', '\\', '|', '/', '-']  # includes '+'
+BRAILLE_SPINNER = list('⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏')
+BLOCKS_SPINNER = ['▁','▃','▄','▅','▆','▇','█','▇','▆','▅','▄','▃','▁']  # default
+
+# --- Colour palette (bright ANSI) ---
+COLOUR_CODES = ['90', '91', '93', '92', '96', '94', '95']  # grey, red, yellow, green, cyan, blue, magenta
+
+def supports_unicode() -> bool:
+    enc = sys.stdout.encoding or ''
+    try:
+        '⠋'.encode(enc, errors='strict')
+        return True
+    except Exception:
+        return False
+
+def colourise(s: str, code: str, enabled: bool) -> str:
+    if not enabled:
+        return s
+    return f'\x1b[{code}m{s}\x1b[0m'
+
+def strip_ansi(s: str) -> str:
+    import re
+    return re.sub(r'\x1b\[[0-9;]*m', '', s)
+
+def human_size(n: int) -> str:
+    """Auto units for bytes -> KB/MB/GB/TB."""
+    units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB']
+    size = float(n)
+    for u in units:
+        if size < 1024 or u == units[-1]:
+            return f"{size:.2f} {u}" if u != 'B' else f"{int(size)} {u}"
+        size /= 1024.0
+
+def human_rate(nps: Optional[float]) -> str:
+    """Bytes per second -> human readable rate."""
+    if nps is None:
+        return '—'
+    n = max(0.0, float(nps))
+    units = ['B/s', 'KB/s', 'MB/s', 'GB/s', 'TB/s', 'PB/s']
+    for u in units:
+        if n < 1024 or u == units[-1]:
+            return f"{n:.2f} {u}" if u != 'B/s' else f"{int(n)} {u}"
+        n /= 1024.0
+
+def pick_spinner(kind: str, unicode_ok: bool):
+    kind = (kind or '').lower()
+    if kind in ('ascii',):
+        return ASCII_SPINNER
+    if kind in ('blocks', 'block'):
+        return BLOCKS_SPINNER if unicode_ok else ASCII_SPINNER
+    if kind in ('unicode', 'braille'):
+        return BRAILLE_SPINNER if unicode_ok else ASCII_SPINNER
+    # Default to blocks (per request) when Unicode available, else ASCII
+    return BLOCKS_SPINNER if unicode_ok else ASCII_SPINNER
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Show a file's size (auto units) and estimated speed, updating every 300ms with a coloured spinner while growing."
+    )
+    parser.add_argument("file", help="Path to the file to monitor")
+    parser.add_argument("-i", "--interval", type=float, default=0.3,
+                        help="Update interval in seconds (default: 0.3)")
+    parser.add_argument("--spinner", choices=["unicode", "ascii", "blocks"],
+                        help="Spinner style (default: blocks if Unicode supported, else ascii)")
+    parser.add_argument("--avg-seconds", type=float, default=3.0,
+                        help="Averaging window (seconds) for speed estimate using EMA (default: 3.0)")
+    # AU + US spelling
+    parser.add_argument("--no-colour", dest="no_colour", action="store_true",
+                        help="Disable coloured output")
+    parser.add_argument("--no-color", dest="no_colour", action="store_true",
+                        help="Disable colored output (alias)")
+    args = parser.parse_args()
+
+    path = args.file
+    interval = max(0.05, args.interval)
+
+    # Colour support
+    colour_enabled = not args.no_colour and sys.stdout.isatty()
+    if os.name == 'nt' and colour_enabled:
+        try:
+            import colorama  # optional
+            colorama.just_fix_windows_console()
+        except Exception:
+            pass
+
+    if not os.path.exists(path):
+        print(f"error: file not found: {path}", file=sys.stderr)
+        sys.exit(1)
+
+    unicode_ok = supports_unicode()
+    spinner_frames = pick_spinner(args.spinner or 'blocks', unicode_ok)
+    spin_idx = -1
+
+    last_size = -1
+    last_time = None
+    ema_speed: Optional[float] = None  # bytes/sec
+    max_line_len = 0
+
+    # EMA coefficient from desired averaging window
+    window = max(0.1, args.avg_seconds)
+    alpha = min(1.0, max(0.01, interval / window))
+
+    try:
+        while True:
+            now = time.time()
+            try:
+                st = os.stat(path)
+                size = st.st_size
+            except FileNotFoundError:
+                size = 0
+
+            if last_size >= 0 and last_time is not None:
+                dt = max(1e-6, now - last_time)
+                delta = size - last_size
+                inst_speed = delta / dt
+
+                if delta < 0:
+                    # File rotated/truncated — reset speed, show reset symbol
+                    ema_speed = None
+                    raw_spin = '↻' if unicode_ok else 'R'
+                    spin = colourise(raw_spin, '93', colour_enabled)  # yellow
+                else:
+                    ema_speed = inst_speed if ema_speed is None else (alpha * inst_speed + (1 - alpha) * ema_speed)
+                    if delta > 0:
+                        spin_idx = (spin_idx + 1) % len(spinner_frames)
+                        raw_spin = spinner_frames[spin_idx]
+                        colour = COLOUR_CODES[spin_idx % len(COLOUR_CODES)]
+                        spin = colourise(raw_spin, colour, colour_enabled)
+                    else:
+                        placeholder = '·' if unicode_ok else ' '
+                        spin = colourise(placeholder, '90', colour_enabled) if placeholder.strip() else placeholder
+            else:
+                spin = colourise('·' if unicode_ok else ' ', '90', colour_enabled)
+
+            rate_str = human_rate(ema_speed)
+            msg = f"{os.path.basename(path)}: {human_size(size)} {spin} {rate_str}"
+
+            # Keep the line tidy; avoid wrapping
+            term_cols = max(20, get_terminal_size((80, 20)).columns)
+            pad = max(0, max_line_len - len(strip_ansi(msg)))
+            line = (msg + ' ' * pad)[:term_cols]
+
+            print('\r' + line, end='', flush=True)
+            max_line_len = max(max_line_len, len(strip_ansi(msg)))
+
+            last_size = size
+            last_time = now
+            time.sleep(interval)
+    except KeyboardInterrupt:
+        print("\nStopped.")
+
+if __name__ == "__main__":
+    main()
+

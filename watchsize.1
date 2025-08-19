@@ -1,0 +1,124 @@
+.\" watchsize(1) — monitor a file's size with spinner and speed estimate
+.TH WATCHSIZE 1 "2025-08-19" "watchsize" "User Commands"
+.SH NAME
+watchsize \- watch a file grow, showing human\-readable size, coloured spinner, and estimated transfer speed
+.SH SYNOPSIS
+.B watchsize
+.RI [ options ] " file"
+.SH DESCRIPTION
+.B watchsize
+monitors the size of a file and prints a single, continuously updating line containing:
+.IP \[bu] 2
+The file name and human\-readable size (KB/MB/GB/TB, base 1024).
+.IP \[bu]
+A spinner that advances only while the file grows (default: Unicode “blocks”).
+.IP \[bu]
+An estimated transfer speed (bytes/sec rendered as KB/s, MB/s, etc.), smoothed with an EMA.
+.PP
+If the file is truncated or rotated,
+.B watchsize
+shows a \[u21BB] (↻) marker and resets the speed estimator.
+.PP
+Colour is enabled automatically on TTYs and can be disabled with
+.BR \-\-no\-colour .
+Unicode is preferred when supported; otherwise ASCII is used.
+The screen updates every 300 ms by default (adjustable).
+.SH OPTIONS
+.TP
+.BR \-i ", " \-\-interval " " \fISECONDS\fR
+Refresh interval in seconds. Default: 0.3. Minimum enforced: 0.05.
+.TP
+.BR \-\-spinner " {" blocks | unicode | ascii }
+Spinner style. Default:
+.IR blocks
+(if Unicode supported), otherwise
+.IR ascii .
+.TP
+.BR \-\-avg\-seconds " " \fISECONDS\fR
+Averaging window (seconds) for the EMA speed estimate. Default: 3.0.
+The effective EMA coefficient is \fBalpha = interval / avg\-seconds\fR (clamped to [0.01, 1.0]).
+.TP
+.BR \-\-no\-colour ", " \-\-no\-color
+Disable coloured output (alias spellings).
+.TP
+.BR \-h ", " \-\-help
+Show usage and exit.
+.SH EXAMPLES
+.PP
+Default settings (300 ms, blocks spinner, colour on TTYs, 3 s EMA):
+.IP
+.nf
+watchsize /mnt/SAN/bigfile.iso
+.fi
+.PP
+Faster refresh and tighter speed averaging:
+.IP
+.nf
+watchsize -i 0.1 --avg-seconds 1 /tmp/capture.pcap
+.fi
+.PP
+Force ASCII and disable colour (e.g. for dumb terminals/loggers):
+.IP
+.nf
+watchsize --spinner ascii --no-colour /path/out.dat
+.fi
+.PP
+Prefer the braille (Unicode) spinner:
+.IP
+.nf
+watchsize --spinner unicode ~/Downloads/ubuntu.img
+.fi
+.SH OUTPUT
+The program writes one carriage\-return updated line of the form:
+.PP
+.nf
+filename: 12.48 GB █ 96.31 MB/s
+.fi
+.PP
+The spinner advances only while the file grows. When the file is idle a subtle grey dot is shown. On truncate/rotation a \[u21BB] (↻) is shown briefly.
+.SH EXIT STATUS
+.TP
+.B 0
+Normal termination (e.g. Ctrl\-C).
+.TP
+.B 1
+Fatal error (e.g. file not found).
+.SH DIAGNOSTICS
+.TP
+.B error: file not found: \fIPATH\fR
+The specified file does not exist at startup.
+.PP
+If the file disappears while running, size is reported as 0 and the spinner is paused until it reappears.
+.SH ENVIRONMENT
+.TP
+.B LANG , LC_ALL
+UTF\-8 locales enable Unicode glyphs (e.g. blocks, ↻). Use \fBLANG=en_AU.UTF\-8\fR for best results.
+.TP
+.B TERM
+Should describe a terminal supporting ANSI colours for coloured output.
+.TP
+.B COLUMNS
+If set, may influence width detection via the underlying terminal size query.
+.SH COMPATIBILITY
+Requires Python 3.6+.
+On Windows, colours are best with the optional \fIcolorama\fR package; otherwise colour may be disabled automatically.
+Unicode spinners are used when the stdout encoding supports them; otherwise ASCII is used.
+.SH NOTES
+This tool uses polling (no inotify/FSEvents). Very small intervals increase CPU usage.
+Units are base 1024 (KiB/ MiB conceptually) but displayed as KB/MB/GB by convention.
+The speed figure is an EMA of instantaneous byte deltas over time.
+.SH FILES
+None.
+.SH BUGS
+Report issues and feature requests via the project issue tracker.
+.SH AUTHOR
+Matt Perkins and contributors.
+.SH COPYRIGHT
+Copyright \[co] 2025 Matt Perkins.
+.SH SEE ALSO
+.BR tail (1),
+.BR watch (1),
+.BR pv (1),
+.BR du (1),
+.BR stat (1)
+
